@@ -119,16 +119,23 @@ static int trigger_at_intersection(const GbaScene & s)
     return -1;
 }
 
-// Trigger zones (M6b): each frame, fire the script of the trigger the player just
-// entered. current_trigger debounces it (re-runs only after leaving + re-entering);
-// the script runs as a new thread, like the scene init (it may switch scene, save, etc.).
+// Run a trigger's enter or leave script, if it has that one, as a new thread like the scene
+// init (it may switch scene, save, etc.). Argument 0 is what gbvm passes: 1 to enter, 2 to
+// leave.
+static void trigger_run(const GbaScene & s, int trigger, unsigned char has, int arg)
+{
+    const GbaTrigger & g = s.triggers[trigger];
+    if(g.flags & has) script_execute(0, g.script, nullptr, 1, arg);
+}
+
 // gbs2 G2 POINTNCLICK: gbvm's pointnclick_update, the part after the cursor moves
 // (hw_player_update did that). Triggers do not fire by walking into them; instead the
 // cursor's box picks out the first trigger its tiles overlap (trigger_at_intersection)
 // and the first collidable actor it overlaps (actor_overlapping_player), shows the hover
 // cursor over either one that has a script, and A runs it - the actor's with argument 0,
-// else the trigger's with argument 1 (trigger_interact). Like the rest of the scene's
-// state update, the main loop skips it while the VM is locked.
+// else the trigger's with argument 1 (trigger_interact). A trigger with only a leave script
+// still hovers, as in gbvm, but A runs nothing. Like the rest of the scene's state update,
+// the main loop skips it while the VM is locked.
 static void gba_pointnclick_update(const GbaScene & s)
 {
     const int hit_trigger = trigger_at_intersection(s);
@@ -148,10 +155,14 @@ static void gba_pointnclick_update(const GbaScene & s)
     if(hw_a_pressed())
     {
         if(hover_actor) script_execute(0, hit_actor->interact, nullptr, 1, 0);
-        else if(hover_trigger) script_execute(0, s.triggers[hit_trigger].script, nullptr, 1, 1);
+        else if(hover_trigger) trigger_run(s, hit_trigger, GBA_TRIGGER_HAS_ENTER, 1);
     }
 }
 
+// Trigger zones (M6b): each frame, gbvm's trigger_activate_at_intersection. When the trigger
+// under the player changes, the one entered runs its enter script, then the one left runs
+// its leave script. current_trigger debounces both. Loading a scene only resets it, so
+// leaving a scene from inside a trigger runs no leave script, as in gbvm (trigger_reset).
 extern "C" void gba_check_triggers(void)
 {
     // gbs2 G3: BLANK tests no triggers, and leaves the debounce as it was (gbvm
@@ -166,15 +177,11 @@ extern "C" void gba_check_triggers(void)
     // (INPUT_PLATFORM_FORCE_TRIGGER): gbs2's door to Player's House checks for Up.
     const int in = trigger_at_intersection(s);
     const bool force = s.scene_type == GBA_SCENE_PLATFORM && hw_up_pressed();
-    if(in != current_trigger || (force && in >= 0))
-    {
-        current_trigger = in;
-        // Parameter 1 = the on-enter section (M10g): a trigger with BOTH enter and
-        // leave scripts compiles them into one script branching on thread arg 0
-        // (1 = enter, 2 = leave; leave isn't fired on GBA yet). A trigger with only
-        // an enter script is collapsed by the compiler and ignores the arg.
-        if(in >= 0) script_execute(0, s.triggers[in].script, nullptr, 1, 1);
-    }
+    const int last = current_trigger;
+    if(in == last && !force) return;
+    current_trigger = in;
+    if(in >= 0) trigger_run(s, in, GBA_TRIGGER_HAS_ENTER, 1);
+    if(last >= 0 && in != last) trigger_run(s, last, GBA_TRIGGER_HAS_LEAVE, 2);
 }
 
 // NPC interaction (M6c): each frame, if the player pressed A while facing an adjacent

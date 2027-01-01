@@ -77,11 +77,19 @@ typedef struct GbaProjectileDef {
     unsigned short initial_offset; // spawn offset along the launch angle, in subpixels
 } GbaProjectileDef;
 
-// A trigger zone (M6b): when the player enters its tile rect, its script runs once.
+// Which of a trigger's two scripts it has (gbvm's TRIGGER_HAS_ENTER/LEAVE_SCRIPT).
+#define GBA_TRIGGER_HAS_ENTER 1
+#define GBA_TRIGGER_HAS_LEAVE 2
+
+// A trigger zone (M6b): its script runs once when the player enters its tile rect, and
+// once when the player leaves it. Both are one compiled script. With both authored, it
+// branches on thread argument 0 (1 = enter, 2 = leave); with only one, the compiler drops
+// the branch and the script ignores the argument, so `flags` must say which one it is.
 typedef struct GbaTrigger {
     unsigned char x, y;        // top-left of the zone, in tiles
     unsigned char w, h;        // size in tiles
-    unsigned char * script;    // run on enter (a collected scene proc)
+    unsigned char * script;    // the enter and/or leave script (a collected scene proc)
+    unsigned char flags;       // GBA_TRIGGER_HAS_*
 } GbaTrigger;
 
 typedef struct GbaScene {
